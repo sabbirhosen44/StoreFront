@@ -1,7 +1,10 @@
 import { API_BASE_URL } from "@/lib/constants";
+import { FALLBACK_CATEGORIES, FALLBACK_PRODUCTS } from "@/lib/fallback-data";
 import { User } from "@/types/auth";
 import { Category } from "@/types/category";
 import { Product, ProductsCategory } from "@/types/product";
+
+const FAKESTORE_API_URL = "https://fakestoreapi.com";
 
 const FALLBACK_PRODUCT_IMAGE =
   "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?q=80&w=736&auto=format&fit=crop";
@@ -52,9 +55,11 @@ export function normalizeProduct(raw: any): Product {
   const images =
     cleanedImages.length > 0
       ? cleanedImages
-      : thumb
-        ? [thumb]
-        : [FALLBACK_PRODUCT_IMAGE];
+      : cleanImageUrl(raw?.image)
+        ? [cleanImageUrl(raw?.image)]
+        : thumb
+          ? [thumb]
+          : [FALLBACK_PRODUCT_IMAGE];
 
   let category: Product["category"];
   if (raw?.category && typeof raw.category === "object") {
@@ -122,35 +127,122 @@ export async function fetchProducts(options?: {
     )}&limit=${limit}&skip=${skip}`;
   }
 
+  const baseHeaders = {
+    Accept: "application/json",
+    "User-Agent": "StoreFront-NextApp/1.0",
+  };
+
   const fetchOptions: RequestInit & { next?: { revalidate: number } } =
     options?.revalidate === false
-      ? { cache: "no-store" }
-      : { next: { revalidate: options?.revalidate ?? 60 } };
+      ? { cache: "no-store", headers: baseHeaders }
+      : { next: { revalidate: options?.revalidate ?? 60 }, headers: baseHeaders };
 
-  const res = await fetch(endpoint, fetchOptions);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch products (${res.status})`);
+  try {
+    const res = await fetch(endpoint, fetchOptions);
+    if (!res.ok) {
+      throw new Error(`Failed to fetch products (${res.status})`);
+    }
+
+    const data = await res.json();
+    const list = Array.isArray(data) ? data : data?.products ?? [];
+    const total = typeof data?.total === "number" ? data.total : list.length;
+
+    if (list.length > 0) {
+      return {
+        products: list.map(normalizeProduct),
+        total,
+      };
+    }
+  } catch (primaryErr) {
+    console.error("Primary API (DummyJSON) failed, trying FakeStoreAPI:", primaryErr);
   }
 
-  const data = await res.json();
-  const list = Array.isArray(data) ? data : data?.products ?? [];
-  const total = typeof data?.total === "number" ? data.total : list.length;
+  // Secondary fallback: FakeStoreAPI
+  try {
+    const fakeRes = await fetch(`${FAKESTORE_API_URL}/products`, {
+      cache: "no-store",
+      headers: baseHeaders,
+    });
+    if (fakeRes.ok) {
+      const fakeData = await fakeRes.json();
+      if (Array.isArray(fakeData) && fakeData.length > 0) {
+        let normalized = fakeData.map(normalizeProduct);
+        if (options?.categorySlug) {
+          normalized = normalized.filter(
+            (p) => p.category.slug === options.categorySlug
+          );
+        }
+        if (options?.search) {
+          const q = options.search.toLowerCase();
+          normalized = normalized.filter(
+            (p) =>
+              p.title.toLowerCase().includes(q) ||
+              p.description.toLowerCase().includes(q)
+          );
+        }
+        const total = normalized.length;
+        const sliced =
+          limit > 0 ? normalized.slice(skip, skip + limit) : normalized;
+        return { products: sliced, total };
+      }
+    }
+  } catch (secondaryErr) {
+    console.error("Secondary API (FakeStoreAPI) failed, using local fallback:", secondaryErr);
+  }
 
+  // Tertiary fallback: built-in catalog so storefront never breaks
+  let fallback = [...FALLBACK_PRODUCTS];
+  if (options?.categorySlug) {
+    fallback = fallback.filter((p) => p.category.slug === options.categorySlug);
+  }
+  if (options?.search) {
+    const q = options.search.toLowerCase();
+    fallback = fallback.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q)
+    );
+  }
   return {
-    products: list.map(normalizeProduct),
-    total,
+    products: limit > 0 ? fallback.slice(skip, skip + limit) : fallback,
+    total: fallback.length,
   };
 }
 
 export async function fetchProductById(id: string | number): Promise<Product> {
-  const res = await fetch(`${API_BASE_URL}/products/${id}`, {
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new Error("Product not found");
+  const headers = {
+    Accept: "application/json",
+    "User-Agent": "StoreFront-NextApp/1.0",
+  };
+  try {
+    const res = await fetch(`${API_BASE_URL}/products/${id}`, {
+      cache: "no-store",
+      headers,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return normalizeProduct(data);
+    }
+  } catch {
+    // fall through
   }
-  const data = await res.json();
-  return normalizeProduct(data);
+
+  try {
+    const res = await fetch(`${FAKESTORE_API_URL}/products/${id}`, {
+      cache: "no-store",
+      headers,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return normalizeProduct(data);
+    }
+  } catch {
+    // fall through
+  }
+
+  const localMatch = FALLBACK_PRODUCTS.find((p) => String(p.id) === String(id));
+  if (localMatch) return localMatch;
+  throw new Error("Product not found");
 }
 
 export async function fetchRelatedProducts(
@@ -173,63 +265,75 @@ export async function fetchRelatedProducts(
 export async function fetchCategories(
   revalidate: number | false = 3600
 ): Promise<Category[]> {
+  const headers = {
+    Accept: "application/json",
+    "User-Agent": "StoreFront-NextApp/1.0",
+  };
   const fetchOptions: RequestInit & { next?: { revalidate: number } } =
     revalidate === false
-      ? { cache: "no-store" }
-      : { next: { revalidate } };
+      ? { cache: "no-store", headers }
+      : { next: { revalidate }, headers };
 
-  const [catRes, thumbRes] = await Promise.all([
-    fetch(`${API_BASE_URL}/products/categories`, fetchOptions),
-    fetch(
-      `${API_BASE_URL}/products?limit=0&select=id,category,thumbnail`,
-      fetchOptions
-    ).catch(() => null),
-  ]);
+  try {
+    const [catRes, thumbRes] = await Promise.all([
+      fetch(`${API_BASE_URL}/products/categories`, fetchOptions),
+      fetch(
+        `${API_BASE_URL}/products?limit=0&select=id,category,thumbnail`,
+        fetchOptions
+      ).catch(() => null),
+    ]);
 
-  if (!catRes.ok) {
-    throw new Error("Failed to fetch categories from API");
-  }
+    if (!catRes.ok) {
+      throw new Error("Failed to fetch categories from API");
+    }
 
-  const rawCategories = await catRes.json();
-  const categoryImageMap = new Map<string, string>();
+    const rawCategories = await catRes.json();
+    const categoryImageMap = new Map<string, string>();
 
-  if (thumbRes && thumbRes.ok) {
-    const thumbData = await thumbRes.json();
-    const items = Array.isArray(thumbData?.products) ? thumbData.products : [];
-    for (const item of items) {
-      if (item?.category && !categoryImageMap.has(item.category)) {
-        const img = cleanImageUrl(item.thumbnail);
-        if (img) categoryImageMap.set(item.category, img);
+    if (thumbRes && thumbRes.ok) {
+      const thumbData = await thumbRes.json();
+      const items = Array.isArray(thumbData?.products) ? thumbData.products : [];
+      for (const item of items) {
+        if (item?.category && !categoryImageMap.has(item.category)) {
+          const img = cleanImageUrl(item.thumbnail);
+          if (img) categoryImageMap.set(item.category, img);
+        }
       }
     }
+
+    const now = new Date().toISOString();
+    const list = Array.isArray(rawCategories) ? rawCategories : [];
+
+    if (list.length > 0) {
+      return list.map((cat: any, index: number): ProductsCategory => {
+        if (typeof cat === "string") {
+          return {
+            id: index + 1,
+            name: formatCategoryName(cat),
+            slug: cat,
+            image: categoryImageMap.get(cat) || FALLBACK_CATEGORY_IMAGE,
+            creationAt: now,
+            updatedAt: now,
+          };
+        }
+
+        const slug = String(cat.slug || slugify(cat.name || `cat-${index + 1}`));
+        return {
+          id: Number(cat.id) || index + 1,
+          name: String(cat.name || formatCategoryName(slug)),
+          slug,
+          image:
+            cleanImageUrl(cat.image) ||
+            categoryImageMap.get(slug) ||
+            FALLBACK_CATEGORY_IMAGE,
+          creationAt: cat.creationAt || now,
+          updatedAt: cat.updatedAt || now,
+        };
+      });
+    }
+  } catch (err) {
+    console.error("Categories API failed, using fallback:", err);
   }
 
-  const now = new Date().toISOString();
-  const list = Array.isArray(rawCategories) ? rawCategories : [];
-
-  return list.map((cat: any, index: number): ProductsCategory => {
-    if (typeof cat === "string") {
-      return {
-        id: index + 1,
-        name: formatCategoryName(cat),
-        slug: cat,
-        image: categoryImageMap.get(cat) || FALLBACK_CATEGORY_IMAGE,
-        creationAt: now,
-        updatedAt: now,
-      };
-    }
-
-    const slug = String(cat.slug || slugify(cat.name || `cat-${index + 1}`));
-    return {
-      id: Number(cat.id) || index + 1,
-      name: String(cat.name || formatCategoryName(slug)),
-      slug,
-      image:
-        cleanImageUrl(cat.image) ||
-        categoryImageMap.get(slug) ||
-        FALLBACK_CATEGORY_IMAGE,
-      creationAt: cat.creationAt || now,
-      updatedAt: cat.updatedAt || now,
-    };
-  });
+  return FALLBACK_CATEGORIES;
 }
