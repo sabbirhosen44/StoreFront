@@ -158,7 +158,7 @@ export default function FilterBar({
   const [priceMin, setPriceMin] = useState(searchParams.get("price_min") || "");
   const [priceMax, setPriceMax] = useState(searchParams.get("price_max") || "");
   const [selectedCategory, setSelectedCategory] = useState(
-    searchParams.get("categoryId") || ""
+    searchParams.get("categoryId") || searchParams.get("category") || ""
   );
 
   const dynamicCategories = categories.filter(
@@ -174,8 +174,13 @@ export default function FilterBar({
     setSearchQuery(searchParams.get("title") || "");
     setPriceMin(searchParams.get("price_min") || "");
     setPriceMax(searchParams.get("price_max") || "");
-    setSelectedCategory(searchParams.get("categoryId") || "");
-  }, [searchParams]);
+    const catParam =
+      searchParams.get("categoryId") || searchParams.get("category") || "";
+    const matched = categories.find(
+      (c) => String(c.id) === catParam || c.slug === catParam
+    );
+    setSelectedCategory(matched ? String(matched.id) : catParam);
+  }, [searchParams, categories]);
 
   const applyInstantParams = (updates: Record<string, string>) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -204,6 +209,7 @@ export default function FilterBar({
     else params.delete("price_max");
     if (selectedCategory) params.set("categoryId", selectedCategory);
     else params.delete("categoryId");
+    params.delete("category");
 
     params.set("page", "1");
 
@@ -237,7 +243,8 @@ export default function FilterBar({
   const hasActiveAdvancedFilters =
     searchParams.get("price_min") ||
     searchParams.get("price_max") ||
-    searchParams.get("categoryId");
+    searchParams.get("categoryId") ||
+    searchParams.get("category");
 
   // Pack the states together neatly as arguments
   const sharedFormProps = {

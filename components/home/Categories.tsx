@@ -1,21 +1,13 @@
 import CategorySlider from "@/components/home/CategorySlider";
 import { Category } from "@/types/category";
-import { API_BASE_URL } from "@/lib/constants";
+import { fetchCategories } from "@/lib/api";
 
 export default async function Categories() {
   let categories: Category[] = [];
   let error: string | null = null;
 
   try {
-    const res = await fetch(
-      `${API_BASE_URL}/categories`,
-      {
-        next: { revalidate: 3600 },
-      }
-    );
-
-    if (!res.ok) throw new Error("Failed to fetch data from API");
-    categories = await res.json();
+    categories = await fetchCategories(3600);
 
     if (!categories || categories.length === 0) {
       throw new Error("API returned an empty array");

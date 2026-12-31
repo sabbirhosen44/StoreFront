@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/select";
 import { ChevronLeft, ChevronRight, Search, Shield, User } from "lucide-react";
 import { useEffect, useState } from "react";
+import { API_BASE_URL } from "@/lib/constants";
+import { normalizeUser } from "@/lib/api";
 
 interface UserProfile {
   id: number;
@@ -21,7 +23,6 @@ interface UserProfile {
 }
 
 export default function AdminUsersDirectory() {
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -29,10 +30,14 @@ export default function AdminUsersDirectory() {
   const ITEMS_PER_PAGE = 8;
 
   useEffect(() => {
-    fetch(`${API_BASE}/users`)
+    fetch(`${API_BASE_URL}/users?limit=0`)
       .then((res) => res.json())
-      .then((data) => setUsers(data));
-  }, [API_BASE]);
+      .then((data) => {
+        const rawList = Array.isArray(data) ? data : data?.users ?? [];
+        setUsers(rawList.map(normalizeUser));
+      })
+      .catch(console.error);
+  }, []);
 
   const filteredUsers = users.filter((u) => {
     const matchesSearch =

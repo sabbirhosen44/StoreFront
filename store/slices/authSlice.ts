@@ -1,9 +1,9 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { AuthState, User } from "@/types/auth";
 import { LoginFormValues, RegisterFormValues } from "@/schemas/auth";
+import { API_BASE_URL } from "@/lib/constants";
+import { normalizeUser } from "@/lib/api";
 import Cookies from "js-cookie";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
 
 const initialState: AuthState = {
     user: null,
@@ -17,26 +17,47 @@ export const loginUser = createAsyncThunk(
     "auth/loginUser",
     async (credentials: LoginFormValues, { rejectWithValue }) => {
         try {
-            const res = await fetch(`${API_BASE}/auth/login`, {
+            // DummyJSON authenticates with username + password, so resolve username from email first
+            let username = credentials.email;
+            if (credentials.email.includes("@")) {
+                const lookupRes = await fetch(
+                    `${API_BASE_URL}/users/filter?key=email&value=${encodeURIComponent(credentials.email)}`
+                );
+                if (lookupRes.ok) {
+                    const lookupData = await lookupRes.json();
+                    const matchedUser = lookupData?.users?.[0];
+                    if (matchedUser?.username) {
+                        username = matchedUser.username;
+                    }
+                }
+            }
+
+            const res = await fetch(`${API_BASE_URL}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(credentials),
+                body: JSON.stringify({
+                    username,
+                    password: credentials.password,
+                    expiresInMins: 60 * 24 * 7,
+                }),
             });
 
             if (!res.ok) throw new Error("Invalid email or password");
             const tokens = await res.json();
+            const accessToken = tokens.accessToken || tokens.access_token;
 
-            const profileRes = await fetch(`${API_BASE}/auth/profile`, {
-                headers: { Authorization: `Bearer ${tokens.access_token}` },
+            const profileRes = await fetch(`${API_BASE_URL}/auth/me`, {
+                headers: { Authorization: `Bearer ${accessToken}` },
             });
 
             if (!profileRes.ok) throw new Error("Failed to load user profile");
-            const user: User = await profileRes.json();
+            const rawUser = await profileRes.json();
+            const user: User = normalizeUser(rawUser);
 
-            Cookies.set("access_token", tokens.access_token, { expires: 7, secure: true });
+            Cookies.set("access_token", accessToken, { expires: 7, secure: true });
             Cookies.set("user_role", user.role, { expires: 7, secure: true });
 
-            return { user, accessToken: tokens.access_token };
+            return { user, accessToken };
         } catch (err: any) {
             return rejectWithValue(err.message || "An authentication error occurred");
         }
@@ -48,10 +69,20 @@ export const registerUser = createAsyncThunk(
     "auth/registerUser",
     async (userData: RegisterFormValues, { rejectWithValue }) => {
         try {
-            const res = await fetch(`${API_BASE}/users`, {
+            const [firstName, ...rest] = userData.name.trim().split(/\s+/);
+            const lastName = rest.join(" ") || firstName;
+
+            const res = await fetch(`${API_BASE_URL}/users/add`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(userData),
+                body: JSON.stringify({
+                    firstName,
+                    lastName,
+                    email: userData.email,
+                    password: userData.password,
+                    image: userData.avatar,
+                    role: "customer",
+                }),
             });
 
             if (!res.ok) {
@@ -59,7 +90,8 @@ export const registerUser = createAsyncThunk(
                 throw new Error(errorData.message || "Failed to create user account");
             }
 
-            const newUser: User = await res.json();
+            const rawUser = await res.json();
+            const newUser: User = normalizeUser(rawUser);
             return newUser;
         } catch (err: any) {
             return rejectWithValue(err.message || "Registration sequence failed");

@@ -1,4 +1,4 @@
-import { Product, ProductsCategory } from "@/types/product";
+import { fetchCategories, fetchProducts } from "@/lib/api";
 import FilterBar from "@/components/products/FilterBar";
 import ProductGrid from "@/components/products/ProductGrid";
 import ProductPagination from "@/components/products/ProductPagination";
@@ -9,6 +9,7 @@ interface PageProps {
     price_min?: string;
     price_max?: string;
     categoryId?: string;
+    category?: string;
     sort?: string;
     page?: string;
     view?: "grid" | "list";
@@ -17,74 +18,72 @@ interface PageProps {
 
 const ITEMS_PER_PAGE = 16;
 
-async function getProducts(params: Record<string, string | number>) {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "https://api.escuelajs.co/api/v1";
-  const url = new URL(`${baseUrl}/products`);
-
-  Object.entries(params).forEach(([key, val]) => {
-    if (val !== undefined && val !== "") {
-      url.searchParams.append(key, String(val));
-    }
-  });
-
-  const res = await fetch(url.toString(), { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not load inventory catalog.");
-  return (await res.json()) as Product[];
-}
-
-async function getCategories() {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "https://api.escuelajs.co/api/v1";
-  const res = await fetch(`${baseUrl}/categories`, { cache: "no-store" });
-  if (!res.ok) return [];
-  return (await res.json()) as ProductsCategory[];
-}
-
 export default async function ProductsPage({ searchParams }: PageProps) {
   const resolvedParams = await searchParams;
-  const currentPage = Number(resolvedParams.page) || 1;
+  const currentPage = Math.max(Number(resolvedParams.page) || 1, 1);
   const viewMode = resolvedParams.view || "grid";
+  const searchTerm = resolvedParams.title?.trim() || "";
+  const priceMin = resolvedParams.price_min
+    ? Number(resolvedParams.price_min)
+    : undefined;
+  const priceMax = resolvedParams.price_max
+    ? Number(resolvedParams.price_max)
+    : undefined;
 
-  const offset = (currentPage - 1) * ITEMS_PER_PAGE;
+  const categories = await fetchCategories(3600).catch(() => []);
 
-  const countQuery: Record<string, string | number> = {
-    title: resolvedParams.title || "",
-    price_min: resolvedParams.price_min || "",
-    price_max: resolvedParams.price_max || "",
-  };
-
-  if (resolvedParams.categoryId) {
-    countQuery.categoryId = resolvedParams.categoryId;
+  // Support both ?category=slug (from CategorySlider) and ?categoryId=id (from FilterBar)
+  let selectedCategorySlug = resolvedParams.category || "";
+  if (!selectedCategorySlug && resolvedParams.categoryId) {
+    const matched = categories.find(
+      (c) =>
+        String(c.id) === resolvedParams.categoryId ||
+        c.slug === resolvedParams.categoryId
+    );
+    selectedCategorySlug = matched?.slug || resolvedParams.categoryId;
   }
 
-  const displayQuery = {
-    ...countQuery,
-    limit: ITEMS_PER_PAGE,
-    offset: offset,
-  };
+  const { products: fetchedProducts } = await fetchProducts({
+    limit: 0,
+    skip: 0,
+    categorySlug: selectedCategorySlug || undefined,
+    search: !selectedCategorySlug && searchTerm ? searchTerm : undefined,
+    revalidate: false,
+  });
 
-  const [allMatchingItems, paginatedProducts, API_Categories] =
-    await Promise.all([
-      getProducts(countQuery),
-      getProducts(displayQuery),
-      getCategories(),
-    ]);
+  let filteredProducts = fetchedProducts;
 
-  const totalResults = allMatchingItems.length;
+  if (selectedCategorySlug && searchTerm) {
+    const q = searchTerm.toLowerCase();
+    filteredProducts = filteredProducts.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q)
+    );
+  }
 
-  const safeTotalResults =
-    totalResults === 0 && paginatedProducts.length > 0
-      ? paginatedProducts.length
-      : totalResults;
+  if (priceMin !== undefined && !Number.isNaN(priceMin)) {
+    filteredProducts = filteredProducts.filter((p) => p.price >= priceMin);
+  }
+
+  if (priceMax !== undefined && !Number.isNaN(priceMax)) {
+    filteredProducts = filteredProducts.filter((p) => p.price <= priceMax);
+  }
 
   if (resolvedParams.sort === "price-asc") {
-    paginatedProducts.sort((a, b) => a.price - b.price);
+    filteredProducts = [...filteredProducts].sort((a, b) => a.price - b.price);
   } else if (resolvedParams.sort === "price-desc") {
-    paginatedProducts.sort((a, b) => b.price - a.price);
+    filteredProducts = [...filteredProducts].sort((a, b) => b.price - a.price);
   }
 
-  const totalPages = Math.max(Math.ceil(safeTotalResults / ITEMS_PER_PAGE), 3);
+  const totalResults = filteredProducts.length;
+  const totalPages = Math.max(Math.ceil(totalResults / ITEMS_PER_PAGE), 1);
+  const safePage = Math.min(currentPage, totalPages);
+  const offset = (safePage - 1) * ITEMS_PER_PAGE;
+  const paginatedProducts = filteredProducts.slice(
+    offset,
+    offset + ITEMS_PER_PAGE
+  );
 
   return (
     <div className="w-full min-h-screen bg-background">
@@ -105,10 +104,8 @@ export default async function ProductsPage({ searchParams }: PageProps) {
 
       {/* Filter Bar */}
       <FilterBar
-        categories={API_Categories}
-        totalResults={
-          safeTotalResults === 0 ? paginatedProducts.length : safeTotalResults
-        }
+        categories={categories}
+        totalResults={totalResults}
         startOffset={paginatedProducts.length === 0 ? 0 : offset + 1}
         endOffset={offset + paginatedProducts.length}
       />
@@ -121,7 +118,7 @@ export default async function ProductsPage({ searchParams }: PageProps) {
           <div className="mt-16 flex justify-center">
             <ProductPagination
               totalPages={totalPages}
-              currentPage={currentPage}
+              currentPage={safePage}
             />
           </div>
         )}

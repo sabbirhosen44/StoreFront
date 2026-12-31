@@ -16,6 +16,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ProductFormValues, productSchema } from "@/schemas/product";
+import { API_BASE_URL } from "@/lib/constants";
+import { fetchCategories, fetchProducts, normalizeProduct } from "@/lib/api";
 import { ChevronLeft, ChevronRight, Edit2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -33,7 +35,6 @@ interface Product {
 }
 
 export default function AdminProductsPage() {
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
   const LIMIT = 10;
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -51,22 +52,21 @@ export default function AdminProductsPage() {
     image: "",
   });
 
-  const fetchProducts = () => {
-    fetch(`${API_BASE}/products?offset=${offset}&limit=${LIMIT}`)
-      .then((res) => res.json())
-      .then((data) => setProducts(data))
+  const loadProducts = () => {
+    fetchProducts({ limit: LIMIT, skip: offset, revalidate: false })
+      .then(({ products: data }) => setProducts(data))
       .catch(console.error);
   };
 
   useEffect(() => {
-    fetchProducts();
-  }, [offset, API_BASE]);
+    loadProducts();
+  }, [offset]);
 
   useEffect(() => {
-    fetch(`${API_BASE}/categories`)
-      .then((res) => res.json())
-      .then((data) => setCategories(data));
-  }, [API_BASE]);
+    fetchCategories(false)
+      .then((data) => setCategories(data))
+      .catch(console.error);
+  }, []);
 
   const openCreateModal = () => {
     setEditingProduct(null);
@@ -118,19 +118,36 @@ export default function AdminProductsPage() {
       return;
     }
 
+    const selectedCat = categories.find(
+      (c) => String(c.id) === formData.categoryId
+    );
     const url = editingProduct
-      ? `${API_BASE}/products/${editingProduct.id}`
-      : `${API_BASE}/products/`;
+      ? `${API_BASE_URL}/products/${editingProduct.id}`
+      : `${API_BASE_URL}/products/add`;
     const method = editingProduct ? "PUT" : "POST";
 
     fetch(url, {
       method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        title: payload.title,
+        price: payload.price,
+        description: payload.description,
+        category: selectedCat?.name || "general",
+        images: payload.images,
+        thumbnail: payload.images[0],
+      }),
     })
-      .then((res) => {
+      .then(async (res) => {
         if (res.ok) {
-          fetchProducts();
+          const saved = normalizeProduct(await res.json());
+          if (editingProduct) {
+            setProducts((prev) =>
+              prev.map((p) => (p.id === editingProduct.id ? saved : p))
+            );
+          } else {
+            setProducts((prev) => [saved, ...prev]);
+          }
           setIsModalOpen(false);
         }
       })
@@ -139,9 +156,11 @@ export default function AdminProductsPage() {
 
   const handleDeleteProduct = (id: number) => {
     if (confirm("Are you sure you want to delete this product?")) {
-      fetch(`${API_BASE}/products/${id}`, { method: "DELETE" })
+      fetch(`${API_BASE_URL}/products/${id}`, { method: "DELETE" })
         .then((res) => {
-          if (res.ok) fetchProducts();
+          if (res.ok) {
+            setProducts((prev) => prev.filter((p) => p.id !== id));
+          }
         })
         .catch(console.error);
     }

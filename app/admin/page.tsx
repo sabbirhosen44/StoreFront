@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { API_BASE_URL } from "@/lib/constants";
 
 interface ActivityItem {
   id: number;
@@ -28,20 +29,22 @@ export default function AdminDashboardOverview() {
     users: 0,
   });
   const [recentActivity, setRecentActivity] = useState<ActivityItem[]>([]);
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
 
   useEffect(() => {
     Promise.all([
-      fetch(`${API_BASE}/products?limit=1`).then((res) => res.json()),
-      fetch(`${API_BASE}/categories`).then((res) => res.json()),
-      fetch(`${API_BASE}/users`).then((res) => res.json()),
+      fetch(`${API_BASE_URL}/products?limit=1`).then((res) => res.json()),
+      fetch(`${API_BASE_URL}/products/categories`).then((res) => res.json()),
+      fetch(`${API_BASE_URL}/users?limit=1`).then((res) => res.json()),
     ])
       .then(([p, c, u]) => {
-        // Safe fallback metrics matching structure
+        const productTotal = typeof p?.total === "number" ? p.total : (p?.products?.length || 0);
+        const categoryTotal = Array.isArray(c) ? c.length : 0;
+        const userTotal = typeof u?.total === "number" ? u.total : (u?.users?.length || 0);
+
         setMetrics({
-          products: p.length ? 50 : 0,
-          categories: c.length,
-          users: u.length,
+          products: productTotal,
+          categories: categoryTotal,
+          users: userTotal,
         });
 
         // Simulating highly contextual layout activity items from the resolved API logs
@@ -49,15 +52,13 @@ export default function AdminDashboardOverview() {
           {
             id: 1,
             type: "product",
-            message: `Inventory checked: ${c.length || 0} tracks updated`,
+            message: `Inventory checked: ${categoryTotal} tracks updated`,
             time: "Just now",
           },
           {
             id: 2,
             type: "user",
-            message: `New customer portal node registered (${
-              u.length || 0
-            } total)`,
+            message: `New customer portal node registered (${userTotal} total)`,
             time: "10 mins ago",
           },
           {
@@ -69,7 +70,7 @@ export default function AdminDashboardOverview() {
         ]);
       })
       .catch(console.error);
-  }, [API_BASE]);
+  }, []);
 
   const cards = [
     {

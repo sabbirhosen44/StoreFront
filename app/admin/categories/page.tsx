@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { CategoryFormValues, categorySchema } from "@/schemas/category";
+import { fetchCategories } from "@/lib/api";
 import { Edit2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -19,22 +20,21 @@ interface Category {
 }
 
 export default function AdminCategoriesPage() {
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
   const [categories, setCategories] = useState<Category[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [formData, setFormData] = useState({ name: "", image: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const fetchCategories = () => {
-    fetch(`${API_BASE}/categories`)
-      .then((res) => res.json())
-      .then((data) => setCategories(data));
+  const loadCategories = () => {
+    fetchCategories(false)
+      .then((data) => setCategories(data))
+      .catch(console.error);
   };
 
   useEffect(() => {
-    fetchCategories();
-  }, [API_BASE]);
+    loadCategories();
+  }, []);
 
   const openModal = (category: Category | null = null) => {
     setEditingCategory(category);
@@ -69,30 +69,28 @@ export default function AdminCategoriesPage() {
       return;
     }
 
-    const url = editingCategory
-      ? `${API_BASE}/categories/${editingCategory.id}`
-      : `${API_BASE}/categories/`;
-    const method = editingCategory ? "PUT" : "POST";
-
-    fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((res) => {
-      if (res.ok) {
-        fetchCategories();
-        setIsModalOpen(false);
-      }
-    });
+    if (editingCategory) {
+      setCategories((prev) =>
+        prev.map((c) =>
+          c.id === editingCategory.id
+            ? { ...c, name: payload.name, image: payload.image }
+            : c
+        )
+      );
+    } else {
+      const nextId =
+        categories.reduce((max, c) => Math.max(max, c.id), 0) + 1;
+      setCategories((prev) => [
+        { id: nextId, name: payload.name, image: payload.image },
+        ...prev,
+      ]);
+    }
+    setIsModalOpen(false);
   };
 
   const handleDelete = (id: number) => {
     if (confirm("Delete this category?")) {
-      fetch(`${API_BASE}/categories/${id}`, { method: "DELETE" }).then(
-        (res) => {
-          if (res.ok) fetchCategories();
-        }
-      );
+      setCategories((prev) => prev.filter((c) => c.id !== id));
     }
   };
 

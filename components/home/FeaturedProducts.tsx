@@ -1,6 +1,6 @@
 import ProductActionsOverlay from "@/components/home/ProductActionsOverlay";
 import { Product } from "@/types/product";
-import { API_BASE_URL } from "@/lib/constants";
+import { fetchProducts } from "@/lib/api";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -29,15 +29,12 @@ export default async function FeaturedProducts() {
   let error: string | null = null;
 
   try {
-    const res = await fetch(
-      `${API_BASE_URL}/products`,
-      {
-        next: { revalidate: 60 },
-      },
-    );
-
-    if (!res.ok) throw new Error("Failed to fetch products");
-    products = await res.json();
+    const { products: fetched } = await fetchProducts({
+      limit: 12,
+      skip: 0,
+      revalidate: 60,
+    });
+    products = fetched;
   } catch (err) {
     console.error(err);
     error = "Failed to load products";
